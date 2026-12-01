@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "jpegrw.h"
 
 #define STRINGLENGTH 20
@@ -17,10 +18,23 @@
 static int iteration_to_color( int i, int max );
 static int iterations_at_point( double x, double y, int max );
 static void compute_image( imgRawImage *img, double xmin, double xmax,
-									double ymin, double ymax, int max );
-static void show_help_mandel();
+									double ymin, double ymax, int max, int threadCount);
+//static void show_help_mandel();
+void *imageIterate(void* structPointer);
 
-int mandel(double x_center, double y_center, double x_scale, double y_scale, int currentIteration)
+typedef struct {
+	double xstart;
+	double xend;
+	//Zero can be used for ymin. Each thread will generate bottom up in a specified x range.
+	imgRawImage* img;
+	double xmin;
+	double xmax;
+	double ymin; 
+	double ymax; 
+	int max;
+} sectorData;
+
+int mandel(double x_center, double y_center, double x_scale, double y_scale, int currentIteration, int threadCount)
 {
 	//char c;
 
@@ -83,7 +97,7 @@ int mandel(double x_center, double y_center, double x_scale, double y_scale, int
 	setImageCOLOR(img,0);
 
 	// Compute the Mandelbrot image
-	compute_image(img,xcenter-xscale/2,xcenter+xscale/2,ycenter-yscale/2,ycenter+yscale/2,max);
+	compute_image(img,xcenter-xscale/2,xcenter+xscale/2,ycenter-yscale/2,ycenter+yscale/2,max, threadCount);
 
 	// Save the image in the stated file.
 	storeJpegImageFile(img,outfile);
@@ -127,18 +141,46 @@ Compute an entire Mandelbrot image, writing each point to the given bitmap.
 Scale the image to the range (xmin-xmax,ymin-ymax), limiting iterations to "max"
 */
 
-void compute_image(imgRawImage* img, double xmin, double xmax, double ymin, double ymax, int max )
+void compute_image(imgRawImage* img, double xmin, double xmax, double ymin, double ymax, int max, int maxThreads)
 {
-	int i,j;
-
+	//int i,j;
+	pthread_t threads[maxThreads]; //Initalize array of threads to use.
+	sectorData structArray[maxThreads];
 	int width = img->width;
 	int height = img->height;
 
+	for (int i = 0; i < maxThreads; i++) {
+		//Check these x-value math.
+		structArray[i].xstart = i*(width/maxThreads);
+		structArray[i].xend = (i+1)*(width/maxThreads);
+		//No ymin, its preset to 0 in the image generation method.
+		structArray[i].ymax = height;
+		structArray[i].img = img;
+		//Fill in with method parameters.
+		structArray[i].xmin = xmin;
+		structArray[i].xmax = xmax;
+		structArray[i].ymin = ymin;
+		structArray[i].ymax = ymax;
+		structArray[i].max = max;
+		printf("xstart: %f, xend: %f\n", structArray[i].xstart, structArray[i].xend);
+		printf("ymin: %f, ymax: %f\n", structArray[i].ymin, structArray[i].ymax);
+		//Now that the struct is set up, create the thread.
+		if (pthread_create(&threads[i], NULL, imageIterate, &structArray[i]) != 0) {
+            perror("Thread failed to be created.\n");
+            exit(1);
+        }
+		//Thread is now running.
+	}
+	//Create all threads before waiting to join. CHECK THIS
+	for (int i = 0; i < maxThreads; i++) {
+		pthread_join(threads[i], NULL);
+	}
+
 	// For every pixel in the image...
 
-	for(j=0;j<height;j++) {
+	/*for(j=0;j<height;j++) { //J = y
 
-		for(i=0;i<width;i++) {
+		for(i=0;i<width;i++) { //i = x
 
 			// Determine the point in x,y space for that pixel.
 			double x = xmin + i*(xmax-xmin)/width;
@@ -150,7 +192,7 @@ void compute_image(imgRawImage* img, double xmin, double xmax, double ymin, doub
 			// Set the pixel in the bitmap.
 			setPixelCOLOR(img,i,j,iteration_to_color(iters,max));
 		}
-	}
+	}*/
 }
 
 
@@ -167,7 +209,7 @@ int iteration_to_color( int iters, int max )
 
 
 // Show help message - Not used here
-void show_help_mandel()
+/*void show_help_mandel()
 {
 	printf("Use: mandel [options]\n");
 	printf("Where options are:\n");
@@ -183,4 +225,43 @@ void show_help_mandel()
 	printf("mandel -x -0.5 -y -0.5 -s 0.2\n");
 	printf("mandel -x -.38 -y -.665 -s .05 -m 100\n");
 	printf("mandel -x 0.286932 -y 0.014287 -s .0005 -m 1000\n\n");
-}
+}*/
+
+
+//My new method, pass in sectordata struct
+void *imageIterate(void* structPointer) {
+	int i,j;
+	sectorData* data = (sectorData*) structPointer; //Dereference pointer
+
+	for(j=0;j<(data->img->height);j++) { //J = y
+
+		for(i=(data->xstart); i<(data->xend); i++) { //i = x
+
+			// Determine the point in x,y space for that pixel.
+			double x = (data->xmin) + i*((data->xmax)-(data->xmin))/(data->img->width);
+			double y = (data->ymin) + j*((data->ymax)-(data->ymin))/(data->img->height);
+
+			// Compute the iterations at that point.
+			int iters = iterations_at_point(x,y,(data->max));
+
+			// Set the pixel in the bitmap.
+			setPixelCOLOR((data->img),i,j,iteration_to_color(iters, (data->max)));
+		}
+	}
+	return NULL;
+} 
+
+/*
+typedef struct {
+	double xstart;
+	double xend;
+	//Zero can be used for ymin. Each thread will generate bottom up in a specified x range.
+	double ymax;
+	imgRawImage* img;
+	double xmin;
+	double xmax;
+	double ymin; 
+	double ymax; 
+	int max;
+} sectorData;
+ */

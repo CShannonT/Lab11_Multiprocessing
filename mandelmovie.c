@@ -25,16 +25,17 @@
 //#define DEFAULTSCALE 0.01
 #define DEFAULTSCALE 1 //test
 #define TRANSFORM_LIMIT_IMAGE 4
-
+#define MAX_THREADS 20
 
 int main(int argc, char* argv[]) {
     int childCount = 1; //Default is 1.
+	int threadCount = 1; //Default.
     double currentX = XCENTER;
     double currentY = YCENTER;
     double scale = DEFAULTSCALE;
     int currentImage = 0; //Used to track generated image count.
 	char c;
-    while((c = getopt(argc,argv,"c:h")) != -1) {
+    while((c = getopt(argc,argv,"c:h:t:")) != -1) {
 		switch(c) 
 		{
 			case 'c': //Child count
@@ -43,6 +44,12 @@ int main(int argc, char* argv[]) {
 			case 'h': //Help command
 				show_help();
 				exit(1);
+				break;
+			case 't': //Child count
+				threadCount = atof(optarg);
+				if (threadCount > MAX_THREADS) {
+					threadCount = MAX_THREADS;
+				}
 				break;
 		}
 	}
@@ -73,7 +80,7 @@ int main(int argc, char* argv[]) {
 				mandel(currentX, \
 					   currentY, \
 					   scale/((currentImage+1)*pow(1.1, currentImage)), \
-					    0, currentImage);
+					    0, currentImage, threadCount);
 					   //1.1 provides a nice multiple that allows for a smooth zoom
 				i = childCount;
 				if (returnInt != 0) {
